@@ -100,7 +100,7 @@ const state: PanelState = {
   status: null,
   preview: null,
   previewMode: 'obsidian',
-  showPreview: true,
+  showPreview: false,
   showSettings: false,
   busy: false,
   notice: null,
@@ -415,19 +415,6 @@ function render(): void {
             }
           </div>
         </div>
-        <div class="card-hdr" style="margin-top:2px">
-          <span style="font-size:11px;font-weight:600;color:var(--orca-muted-foreground)">
-            Preview (${PRESET_META[previewPreset].short} · ${
-              state.preview ? formatBytes(state.preview.bytes) : '…'
-            })
-          </span>
-          <div class="btn-row">
-            <button class="btn sm${state.previewMode === 'obsidian' ? ' primary' : ''}" data-pmode="obsidian">Obsidian</button>
-            <button class="btn sm${state.previewMode === 'markdown' ? ' primary' : ''}" data-pmode="markdown">Markdown</button>
-            <button class="btn sm" data-action="toggle-preview">${state.showPreview ? 'Hide' : 'Show'}</button>
-          </div>
-        </div>
-        ${state.showPreview ? `<div class="preview-box">${previewContent}</div>` : ''}
       </div>`
     : ''
 
@@ -484,7 +471,28 @@ function render(): void {
         <span class="meter-size">${state.preview ? formatBytes(state.preview.bytes) : pMeta.vol}</span>
       </div>
       <div class="meter-bar"><div class="meter-fill" style="width:${pMeta.pct}%"></div></div>
-      <div class="chips">${chipsHtml}</div>
+      <div class="card-hdr">
+        <div class="chips">${chipsHtml}</div>
+        <button class="btn sm${state.showPreview ? ' primary' : ''}" data-action="toggle-preview">
+          ${state.showPreview ? 'Hide preview' : 'Preview'}
+        </button>
+      </div>
+      ${
+        state.showPreview
+          ? `<div class="card-hdr" style="padding-top:4px;border-top:1px solid var(--orca-border)">
+              <span style="font-size:11px;font-weight:600;color:var(--orca-muted-foreground)">
+                Preview: ${esc(selectedRow ? selectedRow.title : 'Sample')} (${PRESET_META[previewPreset].short} · ${
+                  state.preview ? formatBytes(state.preview.bytes) : '…'
+                })
+              </span>
+              <div class="btn-row">
+                <button class="btn sm${state.previewMode === 'obsidian' ? ' primary' : ''}" data-pmode="obsidian">Obsidian</button>
+                <button class="btn sm${state.previewMode === 'markdown' ? ' primary' : ''}" data-pmode="markdown">Markdown</button>
+              </div>
+            </div>
+            <div class="preview-box">${previewContent}</div>`
+          : ''
+      }
     </div>
 
     <div class="btn-row">

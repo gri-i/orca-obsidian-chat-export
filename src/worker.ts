@@ -207,16 +207,17 @@ function exportSessionRef(params: {
     session.title = resolved.title
   }
 
-  const notePath =
-    prev?.notePath && fs.existsSync(prev.notePath)
-      ? prev.notePath
-      : resolveNotePath({
-          vaultPath: settings.vaultPath,
-          rootFolder: settings.rootFolder,
-          groupBy: settings.groupBy,
-          projectName: resolved.projectName,
-          session
-        })
+  const expectedPath = resolveNotePath({
+    vaultPath: settings.vaultPath,
+    rootFolder: settings.rootFolder,
+    groupBy: settings.groupBy,
+    projectName: resolved.projectName,
+    session
+  })
+  const sameVault =
+    prev?.notePath &&
+    path.resolve(prev.notePath).toLowerCase().startsWith(path.resolve(settings.vaultPath).toLowerCase())
+  const notePath = sameVault && fs.existsSync(prev!.notePath) ? prev!.notePath : expectedPath
 
   let preservedTail: string | undefined
   if (fs.existsSync(notePath)) {
