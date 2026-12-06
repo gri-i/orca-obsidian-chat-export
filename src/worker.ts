@@ -13,7 +13,7 @@ import {
   type ProjectInfo,
   type WorkspaceInfo
 } from './orca-meta'
-import type { ExportBatchResult, SessionRow, StatusPayload } from './protocol'
+import type { ExportBatchResult, PreviewPayload, SessionRow, StatusPayload } from './protocol'
 import {
   EXPORT_PRESETS,
   extractPreservedTail,
@@ -378,6 +378,8 @@ export default function activate(orca: OrcaWorkerApi): void {
 
     const projectSet = new Set<string>()
     let pendingCount = 0
+    let syncedCount = 0
+    let presetMismatchCount = 0
 
     const allMapped: SessionRow[] = refs.map((ref) => {
       const key = `${ref.agent}:${ref.id}`
@@ -392,12 +394,19 @@ export default function activate(orca: OrcaWorkerApi): void {
       projectSet.add(resolved.projectName)
       const entry = index[key]
       const exists = Boolean(entry && fs.existsSync(entry.notePath))
-      const status: SessionRow['status'] = !exists
-        ? 'pending'
-        : entry!.signature === ref.signature
-          ? 'exported'
-          : 'stale'
-      if (status !== 'exported') pendingCount++
+      let status: SessionRow['status']
+      if (!exists) {
+        status = 'pending'
+      } else if (entry!.signature !== ref.signature) {
+        status = 'stale'
+      } else if (entry!.preset !== settings.exportPreset) {
+        status = 'preset_changed'
+        presetMismatchCount++
+      } else {
+        status = 'exported'
+      }
+      if (status === 'exported') syncedCount++
+      else pendingCount++
 
       let noteBytes = entry?.noteBytes
       if (exists && noteBytes === undefined && entry?.notePath) {
@@ -438,7 +447,9 @@ export default function activate(orca: OrcaWorkerApi): void {
       sessions: allMapped.slice(0, 150),
       totalSessions: allMapped.length,
       exportedCount,
+      syncedCount,
       pendingCount,
+      presetMismatchCount,
       projectCount: projectSet.size
     }
   }
@@ -564,6 +575,80 @@ export default function activate(orca: OrcaWorkerApi): void {
       await orca.settings.set('vaultPath', chosen)
     }
     return { path: chosen }
+  })
+
+  orca.panels.handle('obsidian.preview', async ({ agent, id, preset }): Promise<PreviewPayload> => {
+    const settings = await loadSettings(orca)
+    const meta = await fetchOrcaMeta(orca, orcaDir)
+    const refs = collectRefs(ctx, settings.enabledAgents)
+    const targetRef =
+      (agent && id ? refs.find((r) => r.agent === agent && r.id === id) : undefined) ?? refs[0]
+
+    if (targetRef) {
+      const session = ADAPTERS[targetRef.agent].load(targetRef, ctx)
+      if (session && session.items.length > 0) {
+        const resolved = resolveProjectContext({
+          agent: session.agent,
+          sessionId: session.id,
+          cwd: session.cwd,
+          domainRecords: meta.domainRecords,
+          workspaces: meta.workspaces,
+          projects: meta.projects
+        })
+        if (resolved.title && (!targetRef.title || session.agent === 'antigravity')) {
+          session.title = resolved.title
+        }
+        const markdown = renderMarkdown(session, {
+          projectName: resolved.projectName,
+          workspaceName: resolved.workspaceName,
+          branch: resolved.branch,
+          preset,
+          toolCallsMode: settings.toolCallsMode,
+          includeThinking: settings.includeThinking,
+          redact: settings.redactSecrets
+        })
+        return {
+          title: session.title,
+          preset,
+          markdown,
+          bytes: Buffer.byteLength(markdown, 'utf8'),
+          isSample: false
+        }
+      }
+    }
+
+    const sampleMd = renderMarkdown(
+      {
+        agent: 'antigravity',
+        id: 'sample-demo',
+        title: 'Ускорение SQL индекса',
+        updatedAt: Date.now(),
+        model: 'claude-opus',
+        tokens: { input: 12000, output: 2820 },
+        items: [
+          { kind: 'user', text: 'Запрос списка сессий тормозит на 180 мс, давай ускорим.' },
+          { kind: 'thinking', text: 'Проверим индексы на таблице sessions по project_id и updated_at.' },
+          { kind: 'assistant', text: 'Сейчас проверю схему таблиц и план запроса в `src/db.ts`.' },
+          { kind: 'tool', name: 'edit_file', label: 'src/db.ts', input: '{"Path": "src/db.ts"}', inputLang: 'json', output: 'Made 1 replacement in src/db.ts (+3/-0 lines).' },
+          { kind: 'assistant', text: 'Добавил составной индекс `idx_sessions_project_updated` в `src/db.ts`. Время выборки снизилось со 180 мс до 3.4 мс.' }
+        ]
+      },
+      {
+        projectName: 'demo-project',
+        branch: 'main',
+        preset,
+        toolCallsMode: settings.toolCallsMode,
+        includeThinking: settings.includeThinking,
+        redact: settings.redactSecrets
+      }
+    )
+    return {
+      title: 'Ускорение SQL индекса',
+      preset,
+      markdown: sampleMd,
+      bytes: Buffer.byteLength(sampleMd, 'utf8'),
+      isSample: true
+    }
   })
 
   orca.panels.handle('obsidian.exportOne', async ({ agent, id, preset }) => {

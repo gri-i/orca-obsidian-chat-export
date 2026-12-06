@@ -11,6 +11,10 @@ interface NodeBuffer extends Uint8Array {
   toString(encoding?: 'utf8' | 'hex' | 'base64'): string
 }
 
+declare const Buffer: {
+  byteLength(input: string, encoding?: 'utf8'): number
+}
+
 declare module 'node:fs' {
   export interface Stats {
     readonly size: number

@@ -131,25 +131,30 @@ function summarizeToolCounts(tools: Extract<ChatItem, { kind: 'tool' }>[]): stri
   return [...counts.entries()].map(([name, n]) => (n > 1 ? `${name} ×${n}` : name)).join(', ')
 }
 
-function renderDigestBody(
+function buildSummaryCard(
   session: ChatSession,
   opts: RenderOptions,
-  clean: (s: string) => string,
+  cfg: EffectiveConfig,
   totalTokens: number | undefined
-): string[] {
-  const blocks: string[] = []
+): string {
   const allTools = session.items.filter((i): i is Extract<ChatItem, { kind: 'tool' }> => i.kind === 'tool')
   const userTurns = session.items.filter((i) => i.kind === 'user').length
-
   const metaLines: string[] = [
     `- **Project:** ${opts.projectName}${opts.branch ? ` (\`${opts.branch}\`)` : ''}`,
-    `- **Agent:** ${session.agent}${session.model ? ` · \`${session.model}\`` : ''}`,
+    `- **Agent:** ${session.agent}${session.model ? ` · \`${session.model}\`` : ''} · **Preset:** \`${cfg.preset}\``,
     `- **Turns:** ${userTurns}${totalTokens !== undefined ? ` · **Tokens:** ${totalTokens.toLocaleString('en-US')}` : ''}`
   ]
   if (allTools.length > 0) {
     metaLines.push(`- **Tools (${allTools.length}):** ${summarizeToolCounts(allTools)}`)
   }
-  blocks.push(asCallout('summary', 'Session Digest', metaLines.join('\n'), false))
+  return asCallout('summary', 'Session Digest', metaLines.join('\n'), false)
+}
+
+function renderDigestBody(
+  session: ChatSession,
+  clean: (s: string) => string
+): string[] {
+  const blocks: string[] = []
 
   // Partition into turns starting at each user message
   interface Turn {
@@ -285,10 +290,10 @@ export function renderMarkdown(session: ChatSession, opts: RenderOptions): strin
   fm.push(`tags: [${tags.map(yamlQuote).join(', ')}]`)
   fm.push('---')
 
-  const blocks: string[] = [fm.join('\n'), `# ${title}`]
+  const blocks: string[] = [fm.join('\n'), `# ${title}`, buildSummaryCard(session, opts, cfg, totalTokens)]
 
   if (cfg.preset === 'digest') {
-    blocks.push(...renderDigestBody(session, opts, clean, totalTokens))
+    blocks.push(...renderDigestBody(session, clean))
   } else {
     for (const item of session.items) {
       const rendered = renderItem(item, cfg, clean)

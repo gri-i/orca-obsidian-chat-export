@@ -58,6 +58,7 @@ test('renders all volume presets (digest, clean, standard, full) and preserves u
     redact: true
   })
   assert.equal(cleanMd.includes('preset: "clean"'), true)
+  assert.equal(cleanMd.includes('> [!summary]+ Session Digest'), true)
   assert.equal(cleanMd.includes('[!abstract]'), false)
   assert.equal(cleanMd.includes('[!example]'), false)
   assert.equal(cleanMd.includes('Let me inspect the schema...'), true)
@@ -71,6 +72,7 @@ test('renders all volume presets (digest, clean, standard, full) and preserves u
     preservedTail: '\nMy custom note\n'
   })
   assert.equal(standardMd.includes('project: "orca-obsidian"'), true)
+  assert.equal(standardMd.includes('> [!summary]+ Session Digest'), true)
   assert.equal(standardMd.includes('> [!abstract]- Thinking'), true)
   assert.equal(standardMd.includes('> [!example]- Tool: run_command — Inspect DB'), true)
   assert.equal(standardMd.includes(END_MARKER), true)
@@ -83,6 +85,7 @@ test('renders all volume presets (digest, clean, standard, full) and preserves u
     includeThinking: true,
     redact: true
   })
+  assert.equal(fullMd.includes('> [!summary]+ Session Digest'), true)
   assert.equal(fullMd.includes('> [!abstract]+ Thinking'), true)
   assert.equal(fullMd.includes('> [!example]+ Tool: run_command — Inspect DB'), true)
   assert.equal(cleanMd.length < standardMd.length, true)
@@ -220,14 +223,19 @@ test('parses Antigravity, Codex, and Claude transcripts from fixtures', () => {
   }
 })
 
-test('worker answers obsidian.status without failing', async () => {
+test('worker answers obsidian.status and obsidian.preview without failing', async () => {
   const host = mockHost({
-    settings: { vaultPath: '', rootFolder: 'AI Chats', groupBy: 'project' }
+    settings: { vaultPath: '', rootFolder: 'AI Chats', groupBy: 'project', exportPreset: 'standard' }
   })
   const worker = await mountWorker(main, { host })
   const status = await worker.request('obsidian.status')
   assert.equal(status.rootFolder, 'AI Chats')
   assert.equal(status.groupBy, 'project')
+  assert.equal(status.exportPreset, 'standard')
+
+  const preview = await worker.request('obsidian.preview', { preset: 'digest' })
+  assert.equal(preview.preset, 'digest')
+  assert.equal(preview.markdown.includes('> [!summary]+ Session Digest'), true)
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
 })

@@ -1,6 +1,8 @@
 import type { AgentId } from './model'
 import type { ExportPreset } from './render'
 
+export type SessionSyncStatus = 'exported' | 'stale' | 'preset_changed' | 'pending'
+
 export interface SessionRow {
   key: string
   agent: AgentId
@@ -10,7 +12,7 @@ export interface SessionRow {
   workspaceName?: string
   branch?: string
   updatedAt: number
-  status: 'exported' | 'stale' | 'pending'
+  status: SessionSyncStatus
   notePath?: string
   preset?: ExportPreset
   noteBytes?: number
@@ -33,7 +35,9 @@ export interface StatusPayload {
   sessions: SessionRow[]
   totalSessions: number
   exportedCount: number
+  syncedCount: number
   pendingCount: number
+  presetMismatchCount: number
   projectCount: number
 }
 
@@ -42,6 +46,14 @@ export interface ExportBatchResult {
   skipped: number
   failed: number
   errors: string[]
+}
+
+export interface PreviewPayload {
+  title: string
+  preset: ExportPreset
+  markdown: string
+  bytes: number
+  isSample: boolean
 }
 
 declare module 'orca' {
@@ -60,6 +72,10 @@ declare module 'orca' {
     'obsidian.pickFolder': {
       input?: { initialDir?: string }
       output: { path: string | null }
+    }
+    'obsidian.preview': {
+      input: { agent?: AgentId; id?: string; preset: ExportPreset }
+      output: PreviewPayload
     }
     'obsidian.exportOne': {
       input: { agent: AgentId; id: string; preset?: ExportPreset }
