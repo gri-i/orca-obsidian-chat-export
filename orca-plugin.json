@@ -1,0 +1,152 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "id": "obsidian-chat-export",
+  "name": "Obsidian Chat Export",
+  "version": "0.1.0",
+  "description": "Exports Orca and coding agent chats (Antigravity, Codex, OpenCode, Claude Code) to Markdown notes in your Obsidian vault, grouped by project.",
+  "license": "MIT",
+  "author": {
+    "name": "gri-i",
+    "url": "https://github.com/gri-i"
+  },
+  "repository": "https://github.com/gri-i/orca-obsidian-chat-export",
+  "homepage": "https://github.com/gri-i/orca-obsidian-chat-export",
+  "icon": "assets/icon.png",
+  "cover": {
+    "path": "assets/cover.png",
+    "alt": "Obsidian Chat Export for Orca — agent conversations exported as structured Obsidian notes"
+  },
+  "engines": {
+    "orca": ">=1.4.259"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "obsidian-chat-export",
+        "title": "Obsidian Export",
+        "icon": "book",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "commands": [
+      {
+        "id": "obsidianExport.exportAll",
+        "title": "Obsidian: Export All Changed Chats",
+        "when": "global"
+      },
+      {
+        "id": "obsidianExport.exportCurrent",
+        "title": "Obsidian: Export Current Workspace Chats",
+        "when": "workspace"
+      }
+    ],
+    "events": [
+      {
+        "on": "agent.status.changed"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "obsidian-export",
+        "text": "Obsidian",
+        "icon": "book",
+        "tone": "neutral",
+        "tooltip": "Obsidian Chat Export — click to export changed chats",
+        "command": "obsidianExport.exportAll"
+      }
+    ],
+    "settings": [
+      {
+        "key": "vaultPath",
+        "title": "Obsidian Vault Path",
+        "description": "Absolute path to your Obsidian vault. Leave empty to auto-detect from Obsidian.",
+        "type": "string",
+        "default": "",
+        "placeholder": "Auto-detected from Obsidian if empty"
+      },
+      {
+        "key": "rootFolder",
+        "title": "Root Folder in Vault",
+        "description": "Subfolder inside the vault where exported chats are placed.",
+        "type": "string",
+        "default": "AI Chats"
+      },
+      {
+        "key": "groupBy",
+        "title": "Folder Grouping",
+        "description": "How notes are organized inside the root folder.",
+        "type": "string",
+        "default": "project",
+        "enum": ["project", "agent", "flat"],
+        "enumLabels": ["By project", "By agent", "Flat (all in root)"]
+      },
+      {
+        "key": "toolCallsMode",
+        "title": "Tool Calls",
+        "description": "How tool calls and outputs appear in exported Markdown.",
+        "type": "string",
+        "default": "collapsed",
+        "enum": ["collapsed", "full", "off"],
+        "enumLabels": ["Collapsed callouts", "Expanded callouts", "Hidden"]
+      },
+      {
+        "key": "includeThinking",
+        "title": "Include Reasoning / Thinking",
+        "description": "Include model thinking blocks as collapsed callouts.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "autoExport",
+        "title": "Auto-Export on Turn End",
+        "description": "Automatically export a chat whenever an agent finishes a turn.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "redactSecrets",
+        "title": "Redact Secrets",
+        "description": "Mask API keys, bearer tokens, and private keys before writing notes.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "enableAntigravity",
+        "title": "Export Antigravity Chats",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "enableCodex",
+        "title": "Export Codex Chats",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "enableOpencode",
+        "title": "Export OpenCode Chats",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "enableClaude",
+        "title": "Export Claude Code Chats",
+        "type": "boolean",
+        "default": true
+      }
+    ]
+  },
+  "capabilities": [
+    { "kind": "workspace:read" },
+    { "kind": "agent:read" },
+    { "kind": "history:read" },
+    { "kind": "storage:own" },
+    { "kind": "settings:own" },
+    { "kind": "notifications:show" }
+  ]
+}
