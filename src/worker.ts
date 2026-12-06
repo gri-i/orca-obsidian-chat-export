@@ -40,6 +40,7 @@ interface IndexEntry {
   exportedAt: number
   contentHash: string
   preset?: ExportPreset
+  customPreset?: boolean
   noteBytes?: number
 }
 
@@ -171,9 +172,11 @@ function exportSessionRef(params: {
   if (!settings.vaultPath) {
     return { exported: false, reason: 'Obsidian vault not found. Set Vault Path in plugin settings.' }
   }
-  const activePreset = presetOverride ?? settings.exportPreset
   const key = `${ref.agent}:${ref.id}`
   const prev = index[key]
+  const activePreset =
+    presetOverride ?? (prev?.customPreset && prev.preset ? prev.preset : settings.exportPreset)
+  const isCustomPreset = Boolean(presetOverride && presetOverride !== settings.exportPreset)
   if (
     !force &&
     prev &&
@@ -242,8 +245,9 @@ function exportSessionRef(params: {
   })
 
   const contentHash = sha256(markdown)
+  const keepCustom = presetOverride ? isCustomPreset : Boolean(prev?.customPreset && !force)
   if (prev && prev.contentHash === contentHash && fs.existsSync(notePath)) {
-    index[key] = { ...prev, signature: ref.signature, preset: activePreset }
+    index[key] = { ...prev, signature: ref.signature, preset: activePreset, customPreset: keepCustom }
     return {
       exported: false,
       notePath,
@@ -265,6 +269,7 @@ function exportSessionRef(params: {
     exportedAt: Date.now(),
     contentHash,
     preset: activePreset,
+    customPreset: keepCustom,
     noteBytes
   }
   return { exported: true, notePath, noteBytes }
@@ -400,7 +405,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         status = 'pending'
       } else if (entry!.signature !== ref.signature) {
         status = 'stale'
-      } else if (entry!.preset !== settings.exportPreset) {
+      } else if (!entry!.customPreset && entry!.preset !== settings.exportPreset) {
         status = 'preset_changed'
         presetMismatchCount++
       } else {
@@ -430,6 +435,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         status,
         ...(exists && entry?.notePath ? { notePath: entry.notePath } : {}),
         ...(exists && entry?.preset ? { preset: entry.preset } : {}),
+        ...(exists && entry?.customPreset ? { customPreset: true } : {}),
         ...(exists && noteBytes !== undefined ? { noteBytes } : {}),
         ...(exists && entry?.exportedAt ? { exportedAt: entry.exportedAt } : {})
       }
@@ -460,6 +466,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     filterIds?: Set<string>
     preset?: ExportPreset
     force?: boolean
+    onlyExported?: boolean
   }): Promise<ExportBatchResult> {
     return serialized(async () => {
       const settings = await loadSettings(orca)
@@ -475,6 +482,10 @@ export default function activate(orca: OrcaWorkerApi): void {
       const index = await loadIndex(orca)
       const meta = await fetchOrcaMeta(orca, orcaDir)
       let refs = collectRefs(ctx, settings.enabledAgents)
+
+      if (options?.onlyExported) {
+        refs = refs.filter((r) => Boolean(index[`${r.agent}:${r.id}`]))
+      }
 
       if (options?.workspaceOnly) {
         const focused = await orca.host.call('workspace.readContext').catch(() => null)
@@ -503,6 +514,13 @@ export default function activate(orca: OrcaWorkerApi): void {
         } else {
           const cutoff = Date.now() - 5 * 60 * 1000
           refs = refs.filter((r) => r.updatedAt >= cutoff)
+        }
+      }
+
+      if (options?.force) {
+        for (const ref of refs) {
+          const k = `${ref.agent}:${ref.id}`
+          if (index[k]) index[k].customPreset = false
         }
       }
 
@@ -683,7 +701,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     runBatchExport({
       workspaceOnly: input?.workspaceOnly,
       preset: input?.preset,
-      force: input?.force
+      force: input?.force,
+      onlyExported: input?.onlyExported
     })
   )
 

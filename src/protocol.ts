@@ -15,6 +15,7 @@ export interface SessionRow {
   status: SessionSyncStatus
   notePath?: string
   preset?: ExportPreset
+  customPreset?: boolean
   noteBytes?: number
   exportedAt?: number
 }
@@ -82,7 +83,7 @@ declare module 'orca' {
       output: { exported: boolean; notePath?: string; reason?: string; noteBytes?: number }
     }
     'obsidian.exportAll': {
-      input?: { workspaceOnly?: boolean; preset?: ExportPreset; force?: boolean }
+      input?: { workspaceOnly?: boolean; preset?: ExportPreset; force?: boolean; onlyExported?: boolean }
       output: ExportBatchResult
     }
     'obsidian.openInObsidian': {

@@ -392,21 +392,25 @@ function render(): void {
           <span class="kv-k">Saved</span>
           <span class="kv-v mono">${
             selectedRow.notePath
-              ? `${PRESET_META[selectedRow.preset ?? 'standard'].short} · ${formatBytes(selectedRow.noteBytes)}`
+              ? `${PRESET_META[selectedRow.preset ?? 'standard'].short}${
+                  selectedRow.customPreset ? ' (pinned)' : ''
+                } · ${formatBytes(selectedRow.noteBytes)}`
               : 'Not exported yet'
           }</span>
         </div>
         <div class="btn-row" style="justify-content:space-between">
           <select class="select" id="selRowPreset" style="width:auto">
-            <option value="__default__"${state.rowPresetOverride === '__default__' ? ' selected' : ''}>As ${pMeta.short} (${pMeta.vol})</option>
-            <option value="digest"${state.rowPresetOverride === 'digest' ? ' selected' : ''}>As Digest (~15%)</option>
-            <option value="clean"${state.rowPresetOverride === 'clean' ? ' selected' : ''}>As Clean (~40%)</option>
-            <option value="standard"${state.rowPresetOverride === 'standard' ? ' selected' : ''}>As Standard (~70%)</option>
-            <option value="full"${state.rowPresetOverride === 'full' ? ' selected' : ''}>As Full (100%)</option>
+            <option value="__default__"${state.rowPresetOverride === '__default__' ? ' selected' : ''}>Default (${pMeta.short})</option>
+            <option value="digest"${state.rowPresetOverride === 'digest' ? ' selected' : ''}>Digest (~15%)</option>
+            <option value="clean"${state.rowPresetOverride === 'clean' ? ' selected' : ''}>Clean (~40%)</option>
+            <option value="standard"${state.rowPresetOverride === 'standard' ? ' selected' : ''}>Standard (~70%)</option>
+            <option value="full"${state.rowPresetOverride === 'full' ? ' selected' : ''}>Full (100%)</option>
           </select>
           <div class="btn-row">
             <button class="btn sm primary" data-action="export-one"${state.busy ? ' disabled' : ''}>${
-              selectedRow.notePath ? 'Re-save' : 'Export'
+              selectedRow.notePath
+                ? `Re-save as ${PRESET_META[previewPreset].short}`
+                : `Export as ${PRESET_META[previewPreset].short}`
             }</button>
             ${
               selectedRow.notePath
@@ -499,8 +503,12 @@ function render(): void {
       <button class="btn primary" data-action="export-pending"${state.busy ? ' disabled' : ''}>
         ${s.pendingCount > 0 ? `Export Pending (${s.pendingCount})` : 'Export All'}
       </button>
-      <button class="btn resave" data-action="resave-all"${state.busy ? ' disabled' : ''} title="Re-save all existing notes using ${pMeta.short}">
-        Re-save All (${pMeta.short})
+      <button class="btn resave" data-action="resave-all"${state.busy ? ' disabled' : ''} title="Replace template on all exported notes using ${pMeta.short}">
+        ${
+          s.exportedCount > 0
+            ? `Apply ${pMeta.short} to Exported (${s.exportedCount})`
+            : `Export All as ${pMeta.short}`
+        }
       </button>
       <button class="btn" data-action="export-ws"${state.busy ? ' disabled' : ''}>Workspace</button>
     </div>
@@ -555,7 +563,10 @@ function bindEvents(root: HTMLElement, selectedRow: SessionRow | null): void {
 
   root.querySelectorAll<HTMLTableRowElement>('tr[data-key]').forEach((tr) => {
     tr.addEventListener('click', () => {
-      state.selectedKey = tr.dataset.key ?? null
+      const nextKey = tr.dataset.key ?? null
+      state.selectedKey = nextKey
+      const clicked = state.status?.sessions.find((r) => r.key === nextKey)
+      state.rowPresetOverride = clicked?.customPreset && clicked.preset ? clicked.preset : '__default__'
       render()
       void loadPreview()
     })
@@ -577,9 +588,11 @@ function bindEvents(root: HTMLElement, selectedRow: SessionRow | null): void {
   on('[data-action="refresh"]', () => void refresh())
   on('[data-action="browse"]', () => void browseFolder())
   on('[data-action="save-settings"]', () => void saveSettings())
-  on('[data-action="export-pending"]', () => void exportAll(false, false))
-  on('[data-action="resave-all"]', () => void exportAll(false, true))
-  on('[data-action="export-ws"]', () => void exportAll(true, false))
+  on('[data-action="export-pending"]', () => void exportAll(false, false, false))
+  on('[data-action="resave-all"]', () =>
+    void exportAll(false, true, (state.status?.exportedCount ?? 0) > 0)
+  )
+  on('[data-action="export-ws"]', () => void exportAll(true, false, false))
   on('[data-action="toggle-preview"]', () => {
     state.showPreview = !state.showPreview
     render()
@@ -685,7 +698,7 @@ async function changePreset(preset: ExportPreset): Promise<void> {
     if (res.presetMismatchCount > 0) {
       state.notice = {
         tone: 'warning',
-        text: `Template switched to ${PRESET_META[preset].short}. Click "Re-save All (${PRESET_META[preset].short})" to update ${res.presetMismatchCount} existing note(s).`
+        text: `Template switched to ${PRESET_META[preset].short}. Click "Apply ${PRESET_META[preset].short} to Exported" to update ${res.presetMismatchCount} note(s).`
       }
     }
   } catch (err) {
@@ -753,12 +766,16 @@ async function saveSettings(): Promise<void> {
   }
 }
 
-async function exportAll(workspaceOnly: boolean, force: boolean): Promise<void> {
+async function exportAll(workspaceOnly: boolean, force: boolean, onlyExported: boolean): Promise<void> {
   state.busy = true
   state.notice = null
   render()
   try {
-    const res = await window.orca.plugin.request('obsidian.exportAll', { workspaceOnly, force })
+    const res = await window.orca.plugin.request('obsidian.exportAll', {
+      workspaceOnly,
+      force,
+      onlyExported
+    })
     state.notice = {
       tone: res.failed > 0 ? 'warning' : 'success',
       text: `${force ? 'Re-saved' : 'Exported'} ${res.exported}, unchanged ${res.skipped}${
@@ -779,12 +796,12 @@ async function exportOne(row: SessionRow): Promise<void> {
   state.notice = null
   render()
   try {
-    const preset =
+    const chosen =
       state.rowPresetOverride !== '__default__' ? (state.rowPresetOverride as ExportPreset) : undefined
     const res = await window.orca.plugin.request('obsidian.exportOne', {
       agent: row.agent,
       id: row.id,
-      ...(preset ? { preset } : {})
+      ...(chosen ? { preset: chosen } : {})
     })
     state.notice = res.exported
       ? { tone: 'success', text: `Saved "${row.title}" (${formatBytes(res.noteBytes)})` }

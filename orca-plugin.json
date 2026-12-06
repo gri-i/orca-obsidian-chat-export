@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "obsidian-chat-export",
   "name": "Obsidian Chat Export",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Exports Orca and coding agent chats (Antigravity, Codex, OpenCode, Claude Code) to Markdown notes in your Obsidian vault, grouped by project.",
   "license": "MIT",
   "author": {
