@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "obsidian-chat-export",
   "name": "Obsidian Chat Export",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Exports Orca and coding agent chats (Antigravity, Codex, OpenCode, Claude Code) to Markdown notes in your Obsidian vault, grouped by project.",
   "license": "MIT",
   "author": {
@@ -84,6 +84,21 @@
         "default": "project",
         "enum": ["project", "agent", "flat"],
         "enumLabels": ["By project", "By agent", "Flat (all in root)"]
+      },
+      {
+        "key": "exportPreset",
+        "title": "Detail Preset (Information Volume)",
+        "description": "Controls how much detail from each session is saved into the Obsidian note.",
+        "type": "string",
+        "default": "standard",
+        "enum": ["digest", "clean", "standard", "full", "custom"],
+        "enumLabels": [
+          "Digest — summary & final answers (~15% size)",
+          "Clean — user & assistant dialogue only (~40% size)",
+          "Standard — dialogue + collapsed thinking & tools",
+          "Full — expanded archive with full tool logs",
+          "Custom — use Tool Calls & Thinking settings below"
+        ]
       },
       {
         "key": "toolCallsMode",

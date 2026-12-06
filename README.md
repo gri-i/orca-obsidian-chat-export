@@ -6,6 +6,7 @@ Automatically export your Orca and coding agent conversations (**Antigravity**, 
 
 - **Multi-agent support**: Reads local transcripts from Antigravity (`.jsonl`), Codex (`.jsonl` & `.jsonl.zst`), OpenCode (`opencode.db`), and Claude Code (`.jsonl`).
 - **Project-aware organization**: Enriches sessions with Orca project, workspace, and branch metadata (`AI Chats/<Project>/<YYYY-MM-DD> <Title> (<id>).md`), or groups by agent / flat folder.
+- **Detail presets (volume control)**: Choose between **Digest** (~15%, summary card + final answers), **Clean** (~40%, dialogue only), **Standard** (~70%, collapsed thinking & tools), **Full** (100%, expanded logs), or **Custom** — globally or per-chat override from the sidebar.
 - **Obsidian-native Markdown**:
   - YAML frontmatter (`source`, `agent`, `session_id`, `project`, `workspace`, `branch`, `model`, `created`, `updated`, `messages`, `tokens`, `tags`).
   - Collapsed Obsidian callouts (`> [!abstract]- Thinking` and `> [!example]- Tool: ...`) with safe nested code fences.

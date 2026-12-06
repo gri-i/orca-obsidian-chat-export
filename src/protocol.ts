@@ -1,4 +1,5 @@
 import type { AgentId } from './model'
+import type { ExportPreset } from './render'
 
 export interface SessionRow {
   key: string
@@ -7,9 +8,13 @@ export interface SessionRow {
   title: string
   projectName: string
   workspaceName?: string
+  branch?: string
   updatedAt: number
   status: 'exported' | 'stale' | 'pending'
   notePath?: string
+  preset?: ExportPreset
+  noteBytes?: number
+  exportedAt?: number
 }
 
 export interface VaultOption {
@@ -23,9 +28,13 @@ export interface StatusPayload {
   vaults: VaultOption[]
   rootFolder: string
   groupBy: string
+  exportPreset: ExportPreset
   autoExport: boolean
   sessions: SessionRow[]
+  totalSessions: number
   exportedCount: number
+  pendingCount: number
+  projectCount: number
 }
 
 export interface ExportBatchResult {
@@ -39,7 +48,13 @@ declare module 'orca' {
   interface PluginRequests {
     'obsidian.status': { output: StatusPayload }
     'obsidian.updateSettings': {
-      input: { vaultPath?: string; rootFolder?: string; groupBy?: string }
+      input: {
+        vaultPath?: string
+        rootFolder?: string
+        groupBy?: string
+        exportPreset?: ExportPreset
+        autoExport?: boolean
+      }
       output: StatusPayload
     }
     'obsidian.pickFolder': {
@@ -47,11 +62,11 @@ declare module 'orca' {
       output: { path: string | null }
     }
     'obsidian.exportOne': {
-      input: { agent: AgentId; id: string }
-      output: { exported: boolean; notePath?: string; reason?: string }
+      input: { agent: AgentId; id: string; preset?: ExportPreset }
+      output: { exported: boolean; notePath?: string; reason?: string; noteBytes?: number }
     }
     'obsidian.exportAll': {
-      input?: { workspaceOnly?: boolean }
+      input?: { workspaceOnly?: boolean; preset?: ExportPreset; force?: boolean }
       output: ExportBatchResult
     }
     'obsidian.openInObsidian': {

@@ -2,11 +2,15 @@ import type { ChatItem, ChatSession } from './model'
 import { redactSecrets } from './redact'
 
 export type ToolCallsMode = 'collapsed' | 'full' | 'off'
+export type ExportPreset = 'digest' | 'clean' | 'standard' | 'full' | 'custom'
+
+export const EXPORT_PRESETS: readonly ExportPreset[] = ['digest', 'clean', 'standard', 'full', 'custom']
 
 export interface RenderOptions {
   projectName: string
   workspaceName?: string
   branch?: string
+  preset?: ExportPreset
   toolCallsMode: ToolCallsMode
   includeThinking: boolean
   redact: boolean
@@ -53,14 +57,154 @@ function asCallout(type: string, title: string, body: string, collapsed: boolean
   return `> [!${type}]${fold} ${title}\n${lines.join('\n')}`
 }
 
-function truncateOutput(text: string, maxChars = 12000): string {
+function truncateText(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text
   return text.slice(0, maxChars) + `\n... [truncated ${text.length - maxChars} chars]`
 }
 
+interface EffectiveConfig {
+  preset: ExportPreset
+  toolCallsMode: ToolCallsMode
+  includeThinking: boolean
+  thinkingCollapsed: boolean
+  includeSystem: boolean
+  maxToolOutputChars: number
+}
+
+function resolveEffectiveConfig(opts: RenderOptions): EffectiveConfig {
+  const preset = opts.preset ?? 'custom'
+  switch (preset) {
+    case 'digest':
+      return {
+        preset,
+        toolCallsMode: 'off',
+        includeThinking: false,
+        thinkingCollapsed: true,
+        includeSystem: false,
+        maxToolOutputChars: 0
+      }
+    case 'clean':
+      return {
+        preset,
+        toolCallsMode: 'off',
+        includeThinking: false,
+        thinkingCollapsed: true,
+        includeSystem: false,
+        maxToolOutputChars: 0
+      }
+    case 'standard':
+      return {
+        preset,
+        toolCallsMode: 'collapsed',
+        includeThinking: true,
+        thinkingCollapsed: true,
+        includeSystem: false,
+        maxToolOutputChars: 4000
+      }
+    case 'full':
+      return {
+        preset,
+        toolCallsMode: 'full',
+        includeThinking: true,
+        thinkingCollapsed: false,
+        includeSystem: true,
+        maxToolOutputChars: 50000
+      }
+    case 'custom':
+    default:
+      return {
+        preset: 'custom',
+        toolCallsMode: opts.toolCallsMode,
+        includeThinking: opts.includeThinking,
+        thinkingCollapsed: true,
+        includeSystem: true,
+        maxToolOutputChars: 12000
+      }
+  }
+}
+
+function summarizeToolCounts(tools: Extract<ChatItem, { kind: 'tool' }>[]): string {
+  const counts = new Map<string, number>()
+  for (const t of tools) {
+    counts.set(t.name, (counts.get(t.name) ?? 0) + 1)
+  }
+  return [...counts.entries()].map(([name, n]) => (n > 1 ? `${name} ×${n}` : name)).join(', ')
+}
+
+function renderDigestBody(
+  session: ChatSession,
+  opts: RenderOptions,
+  clean: (s: string) => string,
+  totalTokens: number | undefined
+): string[] {
+  const blocks: string[] = []
+  const allTools = session.items.filter((i): i is Extract<ChatItem, { kind: 'tool' }> => i.kind === 'tool')
+  const userTurns = session.items.filter((i) => i.kind === 'user').length
+
+  const metaLines: string[] = [
+    `- **Project:** ${opts.projectName}${opts.branch ? ` (\`${opts.branch}\`)` : ''}`,
+    `- **Agent:** ${session.agent}${session.model ? ` · \`${session.model}\`` : ''}`,
+    `- **Turns:** ${userTurns}${totalTokens !== undefined ? ` · **Tokens:** ${totalTokens.toLocaleString('en-US')}` : ''}`
+  ]
+  if (allTools.length > 0) {
+    metaLines.push(`- **Tools (${allTools.length}):** ${summarizeToolCounts(allTools)}`)
+  }
+  blocks.push(asCallout('summary', 'Session Digest', metaLines.join('\n'), false))
+
+  // Partition into turns starting at each user message
+  interface Turn {
+    user?: Extract<ChatItem, { kind: 'user' }>
+    assistants: Extract<ChatItem, { kind: 'assistant' }>[]
+    tools: Extract<ChatItem, { kind: 'tool' }>[]
+  }
+  const turns: Turn[] = []
+  let current: Turn = { assistants: [], tools: [] }
+
+  for (const item of session.items) {
+    if (item.kind === 'user') {
+      if (current.user || current.assistants.length > 0 || current.tools.length > 0) {
+        turns.push(current)
+      }
+      current = { user: item, assistants: [], tools: [] }
+    } else if (item.kind === 'assistant') {
+      current.assistants.push(item)
+    } else if (item.kind === 'tool') {
+      current.tools.push(item)
+    }
+  }
+  if (current.user || current.assistants.length > 0 || current.tools.length > 0) {
+    turns.push(current)
+  }
+
+  for (const turn of turns) {
+    if (turn.user) {
+      const uBody = truncateText(clean(turn.user.text).trim(), 1600)
+      if (uBody) blocks.push(`## User${formatTime(turn.user.at)}\n\n${uBody}`)
+    }
+    if (turn.tools.length > 0) {
+      const summary = summarizeToolCounts(turn.tools)
+      const detailLines = turn.tools.slice(0, 15).map((t) => {
+        const lbl = t.label ? ` — ${clean(t.label)}` : ''
+        return `- \`${t.name}\`${lbl}${t.error ? ' *(error)*' : ''}`
+      })
+      if (turn.tools.length > 15) {
+        detailLines.push(`- ... +${turn.tools.length - 15} more`)
+      }
+      blocks.push(asCallout('note', `Tools (${turn.tools.length}): ${summary}`, detailLines.join('\n'), true))
+    }
+    const finalAssistant = turn.assistants[turn.assistants.length - 1]
+    if (finalAssistant) {
+      const aBody = clean(finalAssistant.text).trim()
+      if (aBody) blocks.push(`## Assistant${formatTime(finalAssistant.at)}\n\n${aBody}`)
+    }
+  }
+
+  return blocks
+}
+
 function renderItem(
   item: ChatItem,
-  opts: RenderOptions,
+  cfg: EffectiveConfig,
   clean: (s: string) => string
 ): string | null {
   switch (item.kind) {
@@ -75,14 +219,14 @@ function renderItem(
       return `## Assistant${formatTime(item.at)}\n\n${body}`
     }
     case 'thinking': {
-      if (!opts.includeThinking) return null
+      if (!cfg.includeThinking) return null
       const body = clean(item.text).trim()
       if (!body) return null
-      return asCallout('abstract', 'Thinking', body, true)
+      return asCallout('abstract', 'Thinking', body, cfg.thinkingCollapsed)
     }
     case 'tool': {
-      if (opts.toolCallsMode === 'off') return null
-      const collapsed = opts.toolCallsMode === 'collapsed'
+      if (cfg.toolCallsMode === 'off') return null
+      const collapsed = cfg.toolCallsMode === 'collapsed'
       const title = item.label ? `Tool: ${item.name} — ${clean(item.label)}` : `Tool: ${item.name}`
       const parts: string[] = []
       const input = clean(item.input).trim()
@@ -90,7 +234,7 @@ function renderItem(
         parts.push(safeFence(input, item.inputLang ?? ''))
       }
       if (item.output) {
-        const out = truncateOutput(clean(item.output).trim())
+        const out = truncateText(clean(item.output).trim(), cfg.maxToolOutputChars)
         if (out) {
           parts.push(`**${item.error ? 'Error' : 'Output'}:**\n${safeFence(out)}`)
         }
@@ -99,6 +243,7 @@ function renderItem(
       return asCallout(item.error ? 'warning' : 'example', title, parts.join('\n\n'), collapsed)
     }
     case 'system': {
+      if (!cfg.includeSystem) return null
       const body = clean(item.text).trim()
       if (!body) return null
       return asCallout('info', 'System', body, true)
@@ -107,6 +252,7 @@ function renderItem(
 }
 
 export function renderMarkdown(session: ChatSession, opts: RenderOptions): string {
+  const cfg = resolveEffectiveConfig(opts)
   const clean = (s: string): string => (opts.redact ? redactSecrets(s) : s)
   const title = clean(session.title).trim() || `${session.agent} ${session.id.slice(0, 8)}`
   const msgCount = session.items.filter((i) => i.kind === 'user' || i.kind === 'assistant').length
@@ -124,7 +270,8 @@ export function renderMarkdown(session: ChatSession, opts: RenderOptions): strin
     'source: orca',
     `agent: ${yamlQuote(session.agent)}`,
     `session_id: ${yamlQuote(session.id)}`,
-    `project: ${yamlQuote(opts.projectName)}`
+    `project: ${yamlQuote(opts.projectName)}`,
+    `preset: ${yamlQuote(cfg.preset)}`
   ]
   if (opts.workspaceName) fm.push(`workspace: ${yamlQuote(opts.workspaceName)}`)
   if (opts.branch) fm.push(`branch: ${yamlQuote(opts.branch)}`)
@@ -140,9 +287,13 @@ export function renderMarkdown(session: ChatSession, opts: RenderOptions): strin
 
   const blocks: string[] = [fm.join('\n'), `# ${title}`]
 
-  for (const item of session.items) {
-    const rendered = renderItem(item, opts, clean)
-    if (rendered) blocks.push(rendered)
+  if (cfg.preset === 'digest') {
+    blocks.push(...renderDigestBody(session, opts, clean, totalTokens))
+  } else {
+    for (const item of session.items) {
+      const rendered = renderItem(item, cfg, clean)
+      if (rendered) blocks.push(rendered)
+    }
   }
 
   if (opts.attachmentLinks && opts.attachmentLinks.length > 0) {

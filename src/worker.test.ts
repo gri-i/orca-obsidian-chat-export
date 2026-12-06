@@ -18,35 +18,74 @@ test('redacts common secret tokens', () => {
   assert.equal(out.includes('[REDACTED]'), true)
 })
 
-test('renders collapsed tool callouts and preserves user tail', () => {
-  const md = renderMarkdown(
-    {
-      agent: 'antigravity',
-      id: 'abc12345',
-      title: 'Test Chat',
-      updatedAt: 1796566000000,
-      model: 'claude-opus',
-      tokens: { input: 100, output: 50 },
-      items: [
-        { kind: 'user', text: 'Hello' },
-        { kind: 'thinking', text: 'Plan' },
-        { kind: 'tool', name: 'run_command', input: 'echo hi', inputLang: 'powershell', output: 'hi' },
-        { kind: 'assistant', text: 'Done' }
-      ]
-    },
-    {
-      projectName: 'orca-obsidian',
-      toolCallsMode: 'collapsed',
-      includeThinking: true,
-      redact: true,
-      preservedTail: '\nMy custom note\n'
-    }
-  )
-  assert.equal(md.includes('project: "orca-obsidian"'), true)
-  assert.equal(md.includes('> [!abstract]- Thinking'), true)
-  assert.equal(md.includes('> [!example]- Tool: run_command'), true)
-  assert.equal(md.includes(END_MARKER), true)
-  assert.equal(extractPreservedTail(md), '\nMy custom note\n')
+test('renders all volume presets (digest, clean, standard, full) and preserves user tail', () => {
+  const sampleSession = {
+    agent: 'antigravity' as const,
+    id: 'abc12345',
+    title: 'Test Chat',
+    updatedAt: 1796566000000,
+    model: 'claude-opus',
+    tokens: { input: 1200, output: 450 },
+    items: [
+      { kind: 'user' as const, text: 'Optimize query' },
+      { kind: 'thinking' as const, text: 'Checking indexes first' },
+      { kind: 'assistant' as const, text: 'Let me inspect the schema...' },
+      { kind: 'tool' as const, name: 'run_command', label: 'Inspect DB', input: 'sqlite3 db .schema', inputLang: 'bash', output: 'CREATE TABLE items(id INT);' },
+      { kind: 'assistant' as const, text: 'Added index idx_items_id; latency dropped from 180ms to 4ms.' }
+    ]
+  }
+
+  const digestMd = renderMarkdown(sampleSession, {
+    projectName: 'orca-obsidian',
+    preset: 'digest',
+    toolCallsMode: 'collapsed',
+    includeThinking: true,
+    redact: true
+  })
+  assert.equal(digestMd.includes('preset: "digest"'), true)
+  assert.equal(digestMd.includes('> [!summary]+ Session Digest'), true)
+  assert.equal(digestMd.includes('> [!note]- Tools (1): run_command'), true)
+  // Digest keeps only final assistant response of the turn, omitting intermediate chatter & raw tool output
+  assert.equal(digestMd.includes('Let me inspect the schema...'), false)
+  assert.equal(digestMd.includes('CREATE TABLE items'), false)
+  assert.equal(digestMd.includes('Added index idx_items_id'), true)
+
+  const cleanMd = renderMarkdown(sampleSession, {
+    projectName: 'orca-obsidian',
+    preset: 'clean',
+    toolCallsMode: 'collapsed',
+    includeThinking: true,
+    redact: true
+  })
+  assert.equal(cleanMd.includes('preset: "clean"'), true)
+  assert.equal(cleanMd.includes('[!abstract]'), false)
+  assert.equal(cleanMd.includes('[!example]'), false)
+  assert.equal(cleanMd.includes('Let me inspect the schema...'), true)
+
+  const standardMd = renderMarkdown(sampleSession, {
+    projectName: 'orca-obsidian',
+    preset: 'standard',
+    toolCallsMode: 'collapsed',
+    includeThinking: true,
+    redact: true,
+    preservedTail: '\nMy custom note\n'
+  })
+  assert.equal(standardMd.includes('project: "orca-obsidian"'), true)
+  assert.equal(standardMd.includes('> [!abstract]- Thinking'), true)
+  assert.equal(standardMd.includes('> [!example]- Tool: run_command — Inspect DB'), true)
+  assert.equal(standardMd.includes(END_MARKER), true)
+  assert.equal(extractPreservedTail(standardMd), '\nMy custom note\n')
+
+  const fullMd = renderMarkdown(sampleSession, {
+    projectName: 'orca-obsidian',
+    preset: 'full',
+    toolCallsMode: 'collapsed',
+    includeThinking: true,
+    redact: true
+  })
+  assert.equal(fullMd.includes('> [!abstract]+ Thinking'), true)
+  assert.equal(fullMd.includes('> [!example]+ Tool: run_command — Inspect DB'), true)
+  assert.equal(cleanMd.length < standardMd.length, true)
 })
 
 test('parses Antigravity, Codex, and Claude transcripts from fixtures', () => {

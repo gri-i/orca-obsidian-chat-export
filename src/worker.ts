@@ -14,7 +14,13 @@ import {
   type WorkspaceInfo
 } from './orca-meta'
 import type { ExportBatchResult, SessionRow, StatusPayload } from './protocol'
-import { extractPreservedTail, renderMarkdown, type ToolCallsMode } from './render'
+import {
+  EXPORT_PRESETS,
+  extractPreservedTail,
+  renderMarkdown,
+  type ExportPreset,
+  type ToolCallsMode
+} from './render'
 import { ADAPTERS } from './sources'
 import {
   buildObsidianOpenUrl,
@@ -33,6 +39,8 @@ interface IndexEntry {
   notePath: string
   exportedAt: number
   contentHash: string
+  preset?: ExportPreset
+  noteBytes?: number
 }
 
 type ExportIndex = Record<string, IndexEntry>
@@ -41,6 +49,7 @@ interface ResolvedSettings {
   vaultPath: string | null
   rootFolder: string
   groupBy: GroupBy
+  exportPreset: ExportPreset
   toolCallsMode: ToolCallsMode
   includeThinking: boolean
   autoExport: boolean
@@ -58,6 +67,10 @@ function getOrcaDataDir(homeDir: string): string {
   return path.join(process.env.XDG_CONFIG_HOME || path.join(homeDir, '.config'), 'orca')
 }
 
+function isExportPreset(v: unknown): v is ExportPreset {
+  return typeof v === 'string' && (EXPORT_PRESETS as readonly string[]).includes(v)
+}
+
 async function loadSettings(orca: OrcaWorkerApi): Promise<ResolvedSettings> {
   const raw = await orca.settings.get().catch(() => ({}) as Record<string, unknown>)
   const str = (k: string, d: string): string => (typeof raw[k] === 'string' ? (raw[k] as string) : d)
@@ -68,6 +81,9 @@ async function loadSettings(orca: OrcaWorkerApi): Promise<ResolvedSettings> {
 
   const groupRaw = str('groupBy', 'project')
   const groupBy: GroupBy = groupRaw === 'agent' || groupRaw === 'flat' ? groupRaw : 'project'
+
+  const presetRaw = str('exportPreset', 'standard')
+  const exportPreset: ExportPreset = isExportPreset(presetRaw) ? presetRaw : 'standard'
 
   const toolRaw = str('toolCallsMode', 'collapsed')
   const toolCallsMode: ToolCallsMode = toolRaw === 'full' || toolRaw === 'off' ? toolRaw : 'collapsed'
@@ -82,6 +98,7 @@ async function loadSettings(orca: OrcaWorkerApi): Promise<ResolvedSettings> {
     vaultPath,
     rootFolder: str('rootFolder', 'AI Chats').trim() || 'AI Chats',
     groupBy,
+    exportPreset,
     toolCallsMode,
     includeThinking: bool('includeThinking', true),
     autoExport: bool('autoExport', true),
@@ -147,16 +164,29 @@ function exportSessionRef(params: {
   settings: ResolvedSettings
   meta: Awaited<ReturnType<typeof fetchOrcaMeta>>
   index: ExportIndex
+  presetOverride?: ExportPreset
   force?: boolean
-}): { exported: boolean; notePath?: string; reason?: string } {
-  const { ref, ctx, settings, meta, index, force } = params
+}): { exported: boolean; notePath?: string; reason?: string; noteBytes?: number } {
+  const { ref, ctx, settings, meta, index, presetOverride, force } = params
   if (!settings.vaultPath) {
     return { exported: false, reason: 'Obsidian vault not found. Set Vault Path in plugin settings.' }
   }
+  const activePreset = presetOverride ?? settings.exportPreset
   const key = `${ref.agent}:${ref.id}`
   const prev = index[key]
-  if (!force && prev && prev.signature === ref.signature && fs.existsSync(prev.notePath)) {
-    return { exported: false, notePath: prev.notePath, reason: 'unchanged' }
+  if (
+    !force &&
+    prev &&
+    prev.signature === ref.signature &&
+    (prev.preset ?? settings.exportPreset) === activePreset &&
+    fs.existsSync(prev.notePath)
+  ) {
+    return {
+      exported: false,
+      notePath: prev.notePath,
+      reason: 'unchanged',
+      ...(prev.noteBytes !== undefined ? { noteBytes: prev.noteBytes } : {})
+    }
   }
 
   const adapter = ADAPTERS[ref.agent]
@@ -177,7 +207,6 @@ function exportSessionRef(params: {
     session.title = resolved.title
   }
 
-  // Keep existing file path if already exported so renaming/date shifts don't create duplicates
   const notePath =
     prev?.notePath && fs.existsSync(prev.notePath)
       ? prev.notePath
@@ -203,6 +232,7 @@ function exportSessionRef(params: {
     projectName: resolved.projectName,
     workspaceName: resolved.workspaceName,
     branch: resolved.branch,
+    preset: activePreset,
     toolCallsMode: settings.toolCallsMode,
     includeThinking: settings.includeThinking,
     redact: settings.redactSecrets,
@@ -212,18 +242,31 @@ function exportSessionRef(params: {
 
   const contentHash = sha256(markdown)
   if (prev && prev.contentHash === contentHash && fs.existsSync(notePath)) {
-    index[key] = { ...prev, signature: ref.signature }
-    return { exported: false, notePath, reason: 'unchanged' }
+    index[key] = { ...prev, signature: ref.signature, preset: activePreset }
+    return {
+      exported: false,
+      notePath,
+      reason: 'unchanged',
+      ...(prev.noteBytes !== undefined ? { noteBytes: prev.noteBytes } : {})
+    }
   }
 
   writeFileAtomic(notePath, markdown)
+  let noteBytes = markdown.length
+  try {
+    noteBytes = fs.statSync(notePath).size
+  } catch {
+    // ignore
+  }
   index[key] = {
     signature: ref.signature,
     notePath,
     exportedAt: Date.now(),
-    contentHash
+    contentHash,
+    preset: activePreset,
+    noteBytes
   }
-  return { exported: true, notePath }
+  return { exported: true, notePath, noteBytes }
 }
 
 const WIN_FOLDER_PICKER_SCRIPT = [
@@ -333,7 +376,10 @@ export default function activate(orca: OrcaWorkerApi): void {
     const meta = await fetchOrcaMeta(orca, orcaDir)
     const refs = collectRefs(ctx, settings.enabledAgents)
 
-    const sessions: SessionRow[] = refs.slice(0, 120).map((ref) => {
+    const projectSet = new Set<string>()
+    let pendingCount = 0
+
+    const allMapped: SessionRow[] = refs.map((ref) => {
       const key = `${ref.agent}:${ref.id}`
       const resolved = resolveProjectContext({
         agent: ref.agent,
@@ -343,6 +389,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         workspaces: meta.workspaces,
         projects: meta.projects
       })
+      projectSet.add(resolved.projectName)
       const entry = index[key]
       const exists = Boolean(entry && fs.existsSync(entry.notePath))
       const status: SessionRow['status'] = !exists
@@ -350,6 +397,16 @@ export default function activate(orca: OrcaWorkerApi): void {
         : entry!.signature === ref.signature
           ? 'exported'
           : 'stale'
+      if (status !== 'exported') pendingCount++
+
+      let noteBytes = entry?.noteBytes
+      if (exists && noteBytes === undefined && entry?.notePath) {
+        try {
+          noteBytes = fs.statSync(entry.notePath).size
+        } catch {
+          // ignore
+        }
+      }
 
       return {
         key,
@@ -358,9 +415,13 @@ export default function activate(orca: OrcaWorkerApi): void {
         title: resolved.title || ref.title || `${ref.agent} ${ref.id.slice(0, 8)}`,
         projectName: resolved.projectName,
         ...(resolved.workspaceName ? { workspaceName: resolved.workspaceName } : {}),
+        ...(resolved.branch ? { branch: resolved.branch } : {}),
         updatedAt: ref.updatedAt,
         status,
-        ...(exists && entry?.notePath ? { notePath: entry.notePath } : {})
+        ...(exists && entry?.notePath ? { notePath: entry.notePath } : {}),
+        ...(exists && entry?.preset ? { preset: entry.preset } : {}),
+        ...(exists && noteBytes !== undefined ? { noteBytes } : {}),
+        ...(exists && entry?.exportedAt ? { exportedAt: entry.exportedAt } : {})
       }
     })
 
@@ -372,15 +433,21 @@ export default function activate(orca: OrcaWorkerApi): void {
       vaults: listObsidianVaults(homeDir),
       rootFolder: settings.rootFolder,
       groupBy: settings.groupBy,
+      exportPreset: settings.exportPreset,
       autoExport: settings.autoExport,
-      sessions,
-      exportedCount
+      sessions: allMapped.slice(0, 150),
+      totalSessions: allMapped.length,
+      exportedCount,
+      pendingCount,
+      projectCount: projectSet.size
     }
   }
 
   async function runBatchExport(options?: {
     workspaceOnly?: boolean
     filterIds?: Set<string>
+    preset?: ExportPreset
+    force?: boolean
   }): Promise<ExportBatchResult> {
     return serialized(async () => {
       const settings = await loadSettings(orca)
@@ -422,7 +489,6 @@ export default function activate(orca: OrcaWorkerApi): void {
         if (matched.length > 0) {
           refs = matched
         } else {
-          // Fallback: export sessions updated in the last 5 minutes
           const cutoff = Date.now() - 5 * 60 * 1000
           refs = refs.filter((r) => r.updatedAt >= cutoff)
         }
@@ -436,7 +502,15 @@ export default function activate(orca: OrcaWorkerApi): void {
 
       for (const ref of refs) {
         try {
-          const res = exportSessionRef({ ref, ctx, settings, meta, index })
+          const res = exportSessionRef({
+            ref,
+            ctx,
+            settings,
+            meta,
+            index,
+            presetOverride: options?.preset,
+            force: options?.force
+          })
           if (res.exported) {
             exported++
             lastTitle = ref.title ?? ref.id
@@ -474,6 +548,12 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (input.groupBy === 'project' || input.groupBy === 'agent' || input.groupBy === 'flat') {
       await orca.settings.set('groupBy', input.groupBy)
     }
+    if (isExportPreset(input.exportPreset)) {
+      await orca.settings.set('exportPreset', input.exportPreset)
+    }
+    if (typeof input.autoExport === 'boolean') {
+      await orca.settings.set('autoExport', input.autoExport)
+    }
     return buildStatus()
   })
 
@@ -486,7 +566,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { path: chosen }
   })
 
-  orca.panels.handle('obsidian.exportOne', async ({ agent, id }) => {
+  orca.panels.handle('obsidian.exportOne', async ({ agent, id, preset }) => {
     return serialized(async () => {
       const settings = await loadSettings(orca)
       const index = await loadIndex(orca)
@@ -494,7 +574,15 @@ export default function activate(orca: OrcaWorkerApi): void {
       const refs = ADAPTERS[agent].list(ctx)
       const ref = refs.find((r) => r.id === id)
       if (!ref) return { exported: false, reason: 'Session not found on disk' }
-      const res = exportSessionRef({ ref, ctx, settings, meta, index, force: true })
+      const res = exportSessionRef({
+        ref,
+        ctx,
+        settings,
+        meta,
+        index,
+        presetOverride: preset,
+        force: true
+      })
       if (res.exported) {
         await saveIndex(orca, index)
         const exportedCount = Object.keys(index).length
@@ -505,7 +593,13 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   })
 
-  orca.panels.handle('obsidian.exportAll', (input) => runBatchExport({ workspaceOnly: input?.workspaceOnly }))
+  orca.panels.handle('obsidian.exportAll', (input) =>
+    runBatchExport({
+      workspaceOnly: input?.workspaceOnly,
+      preset: input?.preset,
+      force: input?.force
+    })
+  )
 
   orca.panels.handle('obsidian.openInObsidian', async ({ notePath }) => {
     if (!notePath || !fs.existsSync(notePath)) return { opened: false }
@@ -538,6 +632,5 @@ export default function activate(orca: OrcaWorkerApi): void {
     }, 1500)
   })
 
-  // Initial status bar count on worker start
   void loadIndex(orca).then((idx) => updateStatusBar(Object.keys(idx).length))
 }
